@@ -124,7 +124,7 @@ Publish filter/sort/paginate in SQL.
      resumable (`store_pull_runs` + staging), sized for thousands of products,
      with live progress and cancel.
   2. **Preview**: the plan engine (`buildPlan`) matches StockX variants to Woo
-     variations GTIN-first then by EU size, prices them through the scoped
+     variations by EU size, then by GTIN where the sizes don't disagree, prices them through the scoped
      rules, and shows the per-variant diff (update / create / noop / skip).
   3. **Apply** — two passes per product, dry-run first (live apply unlocks only
      after a dry run of the same selection + cleanup scope):
