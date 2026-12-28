@@ -220,6 +220,16 @@ export function indexStoreProducts(model: StoreModel): Map<string, StoreProductM
   return index;
 }
 
+/** How far two spellings of one size sit apart: 36.5 for 36 2/3. Real neighbours are 0.5 or more. */
+const SIZE_DRIFT = 0.25;
+
+/** True when both sizes are known, plausible EU sizes, and not two spellings of one. */
+function sizesDisagree(a: string | null, b: string | null): boolean {
+  const x = plausibleEu(a);
+  const y = plausibleEu(b);
+  return x != null && y != null && Math.abs(Number.parseFloat(x) - Number.parseFloat(y)) > SIZE_DRIFT;
+}
+
 /**
  * Resolve StockX variants -> store variations for one product, matched by EU
  * size. Returns the same Map shape buildPlan expects (storeProductId/Variation +
@@ -257,14 +267,33 @@ export function resolveFromModel(
     if (!cur || preferStoreVariation(prod.sku, vrt, cur) < 0) bySize.set(e, vrt);
   }
 
+  // Sizes first, identifiers second. A GTIN names the variation only while the
+  // two sizes agree: a store variation can carry the barcode of another size
+  // (the feed's 38 2/3 on the store's 37 1/3), and following it wrote one
+  // size's stock onto the other, in turns with that size's own row, at every
+  // feed cycle. A GTIN on a size that disagrees links nothing: the row goes to
+  // its own size, or is a missing size.
+  const claimed = new Set<number>();
+  const linked = new Map<string, StoreVariation>();
+  const byGtinOnly: { id: string; vrt: StoreVariation }[] = [];
   for (const v of product.variants) {
-    // Prefer GTIN when both sides have it (robust across size-label drift);
-    // otherwise fall back to EU size.
-    let vrt = v.upc ? byGtin.get(v.upc) : undefined;
-    if (!vrt) {
-      const e = sourceEuSize(v);
-      if (e) vrt = bySize.get(e);
+    const e = sourceEuSize(v);
+    const g = v.upc ? byGtin.get(v.upc) : undefined;
+    const ge = g ? variationEuSize(prod.sku, g) : null;
+    const own = g && e && ge === e ? g : e ? bySize.get(e) : undefined;
+    if (own) {
+      linked.set(v.stockxVariantId, own);
+      claimed.add(own.id);
+    } else if (g && !sizesDisagree(e, ge)) {
+      byGtinOnly.push({ id: v.stockxVariantId, vrt: g });
     }
+  }
+  // Linked by GTIN alone (a size unknown, or spelled 36.5 for 36 2/3): never
+  // onto a variation that is another row's own size.
+  for (const { id, vrt } of byGtinOnly) if (!claimed.has(vrt.id)) linked.set(id, vrt);
+
+  for (const v of product.variants) {
+    const vrt = linked.get(v.stockxVariantId);
     if (!vrt) continue;
     map.set(v.stockxVariantId, {
       stockxVariantId: v.stockxVariantId,

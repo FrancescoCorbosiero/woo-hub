@@ -279,8 +279,8 @@ describe("buildReimport — pure reprice (sanitize off)", () => {
   });
 });
 
-describe("resolveFromModel — GTIN-first matching", () => {
-  it("prefers global_unique_id over EU size when both sides have a GTIN", () => {
+describe("resolveFromModel — sizes and GTINs", () => {
+  it("links by GTIN when the source size is no EU size", () => {
     const m: StoreModel = structuredClone(model);
     // Give the 42 variation a GTIN and make the source variant carry it, but with
     // a mismatched EU size so only GTIN could link them.
@@ -291,6 +291,51 @@ describe("resolveFromModel — GTIN-first matching", () => {
 
     const map = resolveFromModel(m, src);
     expect(map.get("v-42")?.storeVariationId).toBe(334132); // matched by GTIN, not size
+  });
+
+  // The barcodes of the shop's KJ3785, one or two sizes off (2026-12-28): the
+  // feed's 38 2/3 landed on the store's 37 1/3, in turns with the feed's 37 1/3.
+  const shifted = (sizes: [id: number, size: string, gtin: string][]): StoreModel => ({
+    format: "rp_cm_roundtrip",
+    product_count: 1,
+    products: [
+      {
+        id: 1,
+        sku: "KJ3785",
+        name: "P",
+        variations: sizes.map(([id, size, gtin]) => ({ id, sku: `KJ3785-EU${size}`, regular_price: "71.00", global_unique_id: gtin })),
+      },
+    ],
+  });
+  const feed = (sizes: [size: string, gtin: string][]) => ({
+    ...source(),
+    sku: "KJ3785",
+    variants: sizes.map(([size, upc]) => ({
+      stockxVariantId: size,
+      sizeLabel: size,
+      sizeType: "eu",
+      sizes: [{ system: "eu", size }],
+      upc,
+      offers: [],
+    })),
+  });
+  const links = (m: StoreModel, src: ReturnType<typeof feed>) =>
+    Object.fromEntries([...resolveFromModel(m, src)].map(([id, x]) => [id, x.storeVariationId]));
+
+  it("follows the size when the GTIN sits on another size", () => {
+    const m = shifted([[31, "37 1/3", "G-38.67"], [33, "38 2/3", ""]]);
+    expect(links(m, feed([["38 2/3", "G-38.67"], ["37 1/3", "G-37.33"]]))).toEqual({ "37 1/3": 31, "38 2/3": 33 });
+  });
+
+  it("leaves a size the store lacks unmatched rather than on the size holding its GTIN", () => {
+    const m = shifted([[43, "36 2/3", "G-38"]]);
+    expect(links(m, feed([["38", "G-38"]]))).toEqual({});
+  });
+
+  it("still links by GTIN one size spelled two ways, unless it is another row's own size", () => {
+    const m = shifted([[1, "36 2/3", "G"]]);
+    expect(links(m, feed([["36.5", "G"]]))).toEqual({ "36.5": 1 });
+    expect(links(m, feed([["36.5", "G"], ["36 2/3", "H"]]))).toEqual({ "36 2/3": 1 });
   });
 });
 
